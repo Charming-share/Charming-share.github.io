@@ -1,0 +1,107 @@
+name: Publish 日日學 Charming 版
+
+on:
+  schedule:
+    # 台北 01:00 = 17:00 UTC，晚於 daily-learning-portal 的 16:30 UTC 產文排程
+    - cron: "0 17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: daily-learning-charming
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout 日日學原始碼（公開庫，不必額外匯證）
+        uses: actions/checkout@v4
+        with:
+          repository: shinwei0623/daily-learning-portal
+          path: portal
+          persist-credentials: false
+
+      - name: Checkout this site repo (main)
+        uses: actions/checkout@v4
+        with:
+          path: site
+
+      - name: 安裝圖片縮圖與 PDF 所需套件
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-pil fonts-noto-cjk poppler-utils
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: portal/package-lock.json
+
+      - name: 以 Charming 品牌建置並重產 PDF
+        working-directory: portal
+        env:
+          BRAND: charming
+          BRAND_LINK_LABEL: Charming 粉專
+          BRAND_LINK_URL: https://www.facebook.com/share/1E33LuxjmU/?mibextid=wwXIfr
+          SUPPORTER_TEXT: 日日學網站由 Charming 支持分享
+          BASE_PATH: /
+          SITE_URL: https://charming-share.github.io
+        run: |
+          set -euo pipefail
+          python3 scripts/unpack-assets.py
+          npm ci
+          npm run pdf
+          npm run build
+          python3 scripts/assert-brand-clean.py dist
+          if grep -R -I -E '宜蘭高中|員生合作社|ylsh|shinwei0623' dist \
+            --include='*.html' --include='*.css' --include='*.js' \
+            --include='*.mjs' --include='*.json' --include='*.xml' \
+            --include='*.svg' --include='*.txt' --include='*.md'; then
+            echo "建置成果仍含不宜出現的學校品牌或帳號字樣" >&2
+            exit 1
+          fi
+
+      - name: 發布到 main（組織網站預設從預設分支提供 GitHub Pages）
+        run: |
+          set -euo pipefail
+          # 保留 .github（workflow）與 .git，其餘改為本次建置成果
+          find site -mindepth 1 -maxdepth 1 ! -name '.git' ! -name '.github' -exec rm -rf {} +
+          cp -a portal/dist/. site/
+          touch site/.nojekyll
+          cd site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --staged --quiet; then
+            echo "沒有新檔可提交"
+          else
+            git commit -m "chore: 發布日日學 Charming 版 $(TZ=Asia/Taipei date +%F)"
+            git push
+          fi
+
+      - name: 嘗試以 API 開啟 GitHub Pages（來源：main 根目錄）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          echo "Current Pages settings:"
+          gh api "repos/${{ github.repository }}/pages"
+          echo "POST create Pages from main /"
+          gh api -X POST "repos/${{ github.repository }}/pages" \
+            -H "Accept: application/vnd.github+json" \
+            -f build_type='legacy' \
+            -f 'source[branch]=main' \
+            -f 'source[path]=/'
+          echo "PUT update Pages to main /"
+          gh api -X PUT "repos/${{ github.repository }}/pages" \
+            -H "Accept: application/vnd.github+json" \
+            -f build_type='legacy' \
+            -f 'source[branch]=main' \
+            -f 'source[path]=/'
+          echo "Pages settings after:"
+          gh api "repos/${{ github.repository }}/pages"
+          exit 0
