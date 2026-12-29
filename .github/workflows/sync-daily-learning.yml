@@ -59,10 +59,13 @@ jobs:
           npm run pdf
           npm run build
           python3 scripts/assert-brand-clean.py dist
+          # 組長核准：遊戲研究室的遊戲連結可指向 ylsh-arcade。只放行完整 href 以該網址開頭的連結，其他位置照擋。
           if grep -R -I -E '宜蘭高中|員生合作社|ylsh|shinwei0623' dist \
             --include='*.html' --include='*.css' --include='*.js' \
             --include='*.mjs' --include='*.json' --include='*.xml' \
-            --include='*.svg' --include='*.txt' --include='*.md'; then
+            --include='*.svg' --include='*.txt' --include='*.md' \
+            | sed -E 's#href="https://shinwei0623\.github\.io/ylsh-arcade/[^"]*"##g' \
+            | grep -E '宜蘭高中|員生合作社|ylsh|shinwei0623'; then
             echo "建置成果仍含不宜出現的學校品牌或帳號字樣" >&2
             exit 1
           fi
